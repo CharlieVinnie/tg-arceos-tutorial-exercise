@@ -165,6 +165,43 @@ impl VfsNodeOps for DirNode {
         }
     }
 
+    fn rename(&self, src_path: &str, dst_path: &str) -> VfsResult {
+        log::debug!("rename at ramfs: {src_path} -> {dst_path}");
+        let (src_name, src_rest) = split_path(src_path);
+        let (dst_name, dst_rest) = split_path(dst_path);
+
+        // If there are remaining path components, delegate to subdirectory
+        if let Some(src_rest) = src_rest {
+            let subdir = match src_name {
+                "" | "." => self.this.upgrade().ok_or(VfsError::NotFound)?,
+                ".." => self.parent().ok_or(VfsError::NotFound)?,
+                _ => self
+                    .children
+                    .read()
+                    .get(src_name)
+                    .ok_or(VfsError::NotFound)?
+                    .clone(),
+            };
+            // Reconstruct the remaining dst path
+            let new_dst = if let Some(dst_rest) = dst_rest {
+                dst_rest
+            } else {
+                dst_name
+            };
+            return subdir.rename(src_rest, new_dst);
+        }
+
+        // Same-directory rename: just move the entry
+        if let Some(_dst_rest) = dst_rest {
+            return Err(VfsError::Unsupported); // cross-directory rename not supported
+        }
+
+        let mut children = self.children.write();
+        let node = children.remove(src_name).ok_or(VfsError::NotFound)?;
+        children.insert(dst_name.into(), node);
+        Ok(())
+    }
+
     axfs_vfs::impl_vfs_dir_default! {}
 }
 

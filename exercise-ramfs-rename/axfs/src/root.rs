@@ -181,6 +181,21 @@ impl VfsNodeOps for RootDirectory {
         }
     }
 
+    fn rename(&self, src_path: &str, dst_path: &str) -> VfsResult {
+        let norm_src = self.normalize_path(src_path);
+        let norm_dst = self.normalize_path(dst_path);
+        if let Some((mount_fs, rest_src)) = self.find_best_mount(&norm_src) {
+            // Check dst is on the same mount
+            if let Some((_, rest_dst)) = self.find_best_mount(&norm_dst) {
+                mount_fs.root_dir().rename(rest_src, rest_dst)
+            } else {
+                Err(axfs_vfs::VfsError::Unsupported)
+            }
+        } else {
+            self.main_fs.root_dir().rename(&norm_src, &norm_dst)
+        }
+    }
+
     fn read_dir(&self, start_idx: usize, dirents: &mut [VfsDirEntry]) -> VfsResult<usize> {
         let mut all_entries = Vec::new();
 
