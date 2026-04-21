@@ -118,6 +118,11 @@ uspace = ["axfeat/uspace"]
 name = "axstd"
 path = "src/lib.rs"
 
+[dependencies.hashbrown]
+version = "0.15"
+default-features = false
+features = ["inline-more", "default-hasher"]
+
 [dependencies.arceos_api]
 version = "=0.3.0-preview.1"
 
