@@ -360,13 +360,66 @@ fn sys_brk(addr: usize) -> isize {
 
 fn sys_mmap(
     _addr: *mut c_void,
-    _length: usize,
-    _prot: i32,
-    _flags: i32,
-    _fd: i32,
-    _offset: isize,
+    length: usize,
+    prot: i32,
+    flags: i32,
+    fd: i32,
+    offset: isize,
 ) -> isize {
-    unimplemented!("no sys_mmap!");
+    let prot = MmapProt::from_bits_truncate(prot);
+    let flags = MmapFlags::from_bits_truncate(flags);
+    let map_flags: MappingFlags = prot.into();
+
+    // Page-align the length
+    let aligned_len = (length + 0xFFF) & !0xFFF;
+
+    // Pick a user-space address for the mapping.
+    // Use a simple bump allocator starting at a fixed base.
+    static MMAP_BASE: AtomicUsize = AtomicUsize::new(0x2000_0000);
+    let map_addr = MMAP_BASE.fetch_add(aligned_len, Ordering::Relaxed);
+
+    // Map the region in user address space
+    let uspace_guard = crate::USER_ASPACE.lock();
+    let uspace_arc = match uspace_guard.as_ref() {
+        Some(a) => a.clone(),
+        None => return neg_errno(LinuxError::ENOMEM),
+    };
+    drop(uspace_guard);
+
+    let mut uspace = uspace_arc.lock();
+    if uspace
+        .map_alloc(
+            memory_addr::va!(map_addr),
+            aligned_len,
+            map_flags,
+            true,
+        )
+        .is_err()
+    {
+        return neg_errno(LinuxError::ENOMEM);
+    }
+
+    // If file-backed, read file content into the mapped region
+    if !flags.contains(MmapFlags::MAP_ANONYMOUS) && fd >= 0 {
+        let mut buf = alloc::vec![0u8; length];
+        let read_result = with_file_fd(fd, |file| {
+            file.read_at(offset as u64, &mut buf)
+                .map_err(|e| LinuxError::from(e))
+        });
+        match read_result {
+            Ok(n) => {
+                if uspace
+                    .write(memory_addr::va!(map_addr), &buf[..n])
+                    .is_err()
+                {
+                    return neg_errno(LinuxError::EFAULT);
+                }
+            }
+            Err(e) => return neg_errno(e),
+        }
+    }
+
+    map_addr as isize
 }
 
 #[cfg(target_arch = "x86_64")]
